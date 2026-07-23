@@ -465,54 +465,61 @@ def render_product_report(df_in):
 
 # Source-wise Order Report with interactive Budget, Rate and GP calculator
 # Existing chart colors, bar sizes and earlier reports are not changed.
-def render_source_order_report(df_in):
-    st.markdown("### Source-wise Order Report")
+def render_campaign_order_report(df_in):
+    st.markdown("### Campaign-wise Order Report")
 
-    if df_in.empty or "Source" not in df_in.columns:
-        st.info("No source-wise order data found.")
+    if df_in.empty:
+        st.info("No campaign-wise order data found.")
+        return
+
+    campaign_col = "Campaign" if "Campaign" in df_in.columns else None
+
+    if campaign_col is None:
+        st.info("Campaign column not found.")
         return
 
     work = df_in.copy()
-    work["Source"] = work["Source"].astype(str).str.strip()
+    work[campaign_col] = work[campaign_col].astype(str).str.strip()
     work = work[
-        (work["Source"] != "") &
-        (work["Source"] != "nan") &
-        (work["Source"] != "0")
+        (work[campaign_col] != "") &
+        (work[campaign_col] != "nan") &
+        (work[campaign_col] != "0")
     ]
 
     if work.empty:
-        st.info("No valid source data found.")
+        st.info("No valid campaign data found.")
         return
 
-    source_stats = work.groupby("Source").agg(
+    campaign_stats = work.groupby(campaign_col).agg(
         Orders=("Revenue", "count"),
         Qty=("Total Qty", "sum"),
         Value=("Revenue", "sum")
     ).reset_index()
 
-    source_stats["Orders"] = pd.to_numeric(source_stats["Orders"], errors="coerce").fillna(0).astype(int)
-    source_stats["Qty"] = pd.to_numeric(source_stats["Qty"], errors="coerce").fillna(0).astype(int)
-    source_stats["Value"] = pd.to_numeric(source_stats["Value"], errors="coerce").fillna(0)
+    campaign_stats = campaign_stats.rename(columns={campaign_col: "Campaign"})
+    campaign_stats["Orders"] = pd.to_numeric(campaign_stats["Orders"], errors="coerce").fillna(0).astype(int)
+    campaign_stats["Qty"] = pd.to_numeric(campaign_stats["Qty"], errors="coerce").fillna(0).astype(int)
+    campaign_stats["Value"] = pd.to_numeric(campaign_stats["Value"], errors="coerce").fillna(0)
 
-    total_value = float(source_stats["Value"].sum())
-    source_stats["%"] = source_stats["Value"] / (total_value if total_value > 0 else 1) * 100
-    source_stats = source_stats.sort_values("Orders", ascending=False)
+    total_value = float(campaign_stats["Value"].sum())
+    campaign_stats["%"] = campaign_stats["Value"] / (total_value if total_value > 0 else 1) * 100
+    campaign_stats = campaign_stats.sort_values("Orders", ascending=False)
 
-    # Same style chart as previous reports; only hover now also shows %.
-    plot_data = source_stats.head(10).copy()
+    # Same chart style as previous reports; only hover also shows %.
+    plot_data = campaign_stats.head(10).copy()
 
-    fig_so = px.bar(
+    fig_campaign = px.bar(
         plot_data,
         x="Orders",
-        y="Source",
+        y="Campaign",
         orientation="h",
-        color="Source",
+        color="Campaign",
         color_discrete_sequence=px.colors.qualitative.Vivid,
         text_auto=True,
         custom_data=["Qty", "Value", "%"]
     )
 
-    fig_so.update_traces(
+    fig_campaign.update_traces(
         textangle=0,
         textposition="outside",
         texttemplate="%{x:,}",
@@ -527,21 +534,21 @@ def render_source_order_report(df_in):
     )
 
     dynamic_height = len(plot_data) * 45 + 50
-    fig_so.update_layout(
+    fig_campaign.update_layout(
         height=dynamic_height,
         margin=dict(t=20, b=20, l=10, r=80),
         yaxis={
             "type": "category",
             "categoryorder": "array",
-            "categoryarray": plot_data["Source"].tolist()
+            "categoryarray": plot_data["Campaign"].tolist()
         },
         xaxis=dict(showticklabels=False, title=""),
         showlegend=False
     )
 
-    st.plotly_chart(fig_so, use_container_width=True)
+    st.plotly_chart(fig_campaign, use_container_width=True)
 
-    table_rows = source_stats[["Source", "Orders", "Qty", "Value", "%"]].copy()
+    table_rows = campaign_stats[["Campaign", "Orders", "Qty", "Value", "%"]].copy()
     table_rows["Value"] = table_rows["Value"].round().astype(int)
     table_rows["%"] = table_rows["%"].round(1)
 
@@ -550,7 +557,7 @@ def render_source_order_report(df_in):
     rate_options_json = json.dumps([""] + [f"৳{i}" for i in range(100, 201)], ensure_ascii=False)
     gp_options_json = json.dumps([""] + [f"{i}%" for i in range(10, 101, 5)], ensure_ascii=False)
 
-    table_key = clean_key("source_order_report")
+    table_key = clean_key("campaign_order_report")
     table_height = min(680, max(280, 42 * (len(table_rows) + 2)))
 
     html = """
@@ -640,10 +647,10 @@ def render_source_order_report(df_in):
 </div>
 
 <div class="wrap-__K__">
-    <table id="tbl-__K__">
+    <table id="table___K__">
         <thead>
             <tr>
-                <th>Source</th>
+                <th>Campaign</th>
                 <th>Orders</th>
                 <th>Qty</th>
                 <th>Value</th>
@@ -656,175 +663,267 @@ def render_source_order_report(df_in):
                 <th>Revenue</th>
             </tr>
         </thead>
-        <tbody id="body-__K__"></tbody>
+        <tbody id="body___K__"></tbody>
     </table>
 </div>
 
-<button class="copy-btn-__K__" id="copy-__K__">📋 Copy full table</button>
+<button class="copy-btn-__K__" id="copy___K__">📋 Copy full table</button>
 
 <script>
 const rows = __ROWS__;
 const budgetOptions = __BUDGET_OPTIONS__;
 const rateOptions = __RATE_OPTIONS__;
 const gpOptions = __GP_OPTIONS__;
-const prefix = "bb_source_order___K___";
+const storagePrefix = "bb_campaign_order_calc___K___";
 
-function fmtMoney(v) {
-    const n = Number(v || 0);
+function sourceId(text) {
+    return String(text).replace(/[^a-zA-Z0-9]/g, "_");
+}
+
+function getSaved(campaign, field) {
+    return localStorage.getItem(storagePrefix + sourceId(campaign) + "_" + field) || "";
+}
+
+function setSaved(campaign, field, value) {
+    localStorage.setItem(storagePrefix + sourceId(campaign) + "_" + field, value || "");
+}
+
+function formatMoney(value) {
+    const n = Number(value || 0);
     const sign = n < 0 ? "-" : "";
     return sign + "৳" + Math.abs(Math.round(n)).toLocaleString("en-US");
 }
-function fmtNum(v) { return Number(v || 0).toLocaleString("en-US"); }
-function fmtPct(v) { return Number(v || 0).toFixed(1) + "%"; }
-function sourceKey(s) { return String(s).replace(/[^a-zA-Z0-9]/g, "_"); }
-function getSaved(source, field) { return localStorage.getItem(prefix + sourceKey(source) + "_" + field) || ""; }
-function setSaved(source, field, value) { localStorage.setItem(prefix + sourceKey(source) + "_" + field, value || ""); }
-function hasBanglaDigit(text) { return /[০-৯]/.test(String(text || "")); }
+
+function formatNumber(value) {
+    return Number(value || 0).toLocaleString("en-US");
+}
+
+function formatPercent(value) {
+    return Number(value || 0).toFixed(1) + "%";
+}
+
+function hasBanglaDigit(text) {
+    return /[০-৯]/.test(String(text || ""));
+}
+
 function parseEnglishNumber(text) {
     const value = String(text || "").trim();
     if (value === "") return 0;
     if (hasBanglaDigit(value)) return NaN;
-    const cleaned = value.replace(/[$৳,%\s,]/g, "");
+    const cleaned = value.replace(/[$৳,%\\s,]/g, "");
     if (cleaned === "") return 0;
-    if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return NaN;
+    if (!/^-?\\d+(\\.\\d+)?$/.test(cleaned)) return NaN;
     return Number(cleaned);
 }
-function optionsHtml(options, selected) {
+
+function makeOptions(options, selected) {
     return options.map(opt => `<option value="${opt}" ${opt === selected ? "selected" : ""}>${opt}</option>`).join("");
 }
-function getValue(i, field) {
-    const sel = document.getElementById(`${field}_select_${i}`);
-    const inp = document.getElementById(`${field}_input_${i}`);
-    const inputValue = inp ? inp.value : "";
-    const selectValue = sel ? sel.value : "";
+
+function selectedNumeric(rowIndex, field) {
+    const selectEl = document.getElementById(`${field}_select___K___${rowIndex}`);
+    const inputEl = document.getElementById(`${field}_input___K___${rowIndex}`);
+
+    const inputValue = inputEl ? inputEl.value : "";
+    const selectedValue = selectEl ? selectEl.value : "";
+
+    let value = 0;
 
     if (inputValue.trim() !== "") {
-        const n = parseEnglishNumber(inputValue);
-        if (Number.isNaN(n)) {
-            inp.classList.add("invalid-input");
+        value = parseEnglishNumber(inputValue);
+        if (Number.isNaN(value)) {
+            inputEl.classList.add("invalid-input");
             return 0;
         }
-        inp.classList.remove("invalid-input");
-        return n;
+        inputEl.classList.remove("invalid-input");
+        return value;
     }
-    if (inp) inp.classList.remove("invalid-input");
-    const n = parseEnglishNumber(selectValue);
-    return Number.isNaN(n) ? 0 : n;
+
+    if (inputEl) inputEl.classList.remove("invalid-input");
+
+    value = parseEnglishNumber(selectedValue);
+    if (Number.isNaN(value)) return 0;
+    return value;
 }
+
 function renderRows() {
-    const body = document.getElementById("body-__K__");
+    const body = document.getElementById("body___K__");
     body.innerHTML = "";
-    rows.forEach((r, i) => {
+
+    rows.forEach((row, index) => {
+        const campaign = row.Campaign;
+        const budgetSelect = getSaved(campaign, "budget_select");
+        const budgetInput = getSaved(campaign, "budget_input");
+        const rateSelect = getSaved(campaign, "rate_select");
+        const rateInput = getSaved(campaign, "rate_input");
+        const gpSelect = getSaved(campaign, "gp_select");
+        const gpInput = getSaved(campaign, "gp_input");
+
         const tr = document.createElement("tr");
         tr.innerHTML = `
-            <td>${r.Source}</td>
-            <td>${fmtNum(r.Orders)}</td>
-            <td>${fmtNum(r.Qty)}</td>
-            <td>${fmtMoney(r.Value)}</td>
-            <td>${fmtPct(r["%"] )}</td>
+            <td>${campaign}</td>
+            <td>${formatNumber(row.Orders)}</td>
+            <td>${formatNumber(row.Qty)}</td>
+            <td>${formatMoney(row.Value)}</td>
+            <td>${formatPercent(row["%"])}</td>
             <td>
-                <select id="budget_select_${i}" data-source="${r.Source}" data-field="budget_select">${optionsHtml(budgetOptions, getSaved(r.Source, "budget_select"))}</select>
-                $ <input id="budget_input_${i}" value="${getSaved(r.Source, "budget_input")}" placeholder="custom" data-source="${r.Source}" data-field="budget_input">
+                <select id="budget_select___K___${index}" data-campaign="${campaign}" data-field="budget_select">
+                    ${makeOptions(budgetOptions, budgetSelect)}
+                </select>
+                $ <input id="budget_input___K___${index}" value="${budgetInput}" placeholder="custom" data-campaign="${campaign}" data-field="budget_input">
             </td>
             <td>
-                <select id="rate_select_${i}" data-source="${r.Source}" data-field="rate_select">${optionsHtml(rateOptions, getSaved(r.Source, "rate_select"))}</select>
-                ৳ <input id="rate_input_${i}" value="${getSaved(r.Source, "rate_input")}" placeholder="custom" data-source="${r.Source}" data-field="rate_input">
+                <select id="rate_select___K___${index}" data-campaign="${campaign}" data-field="rate_select">
+                    ${makeOptions(rateOptions, rateSelect)}
+                </select>
+                ৳ <input id="rate_input___K___${index}" value="${rateInput}" placeholder="custom" data-campaign="${campaign}" data-field="rate_input">
             </td>
-            <td id="cost_${i}">৳0</td>
+            <td id="cost___K___${index}">৳0</td>
             <td>
-                <select id="gp_select_${i}" data-source="${r.Source}" data-field="gp_select">${optionsHtml(gpOptions, getSaved(r.Source, "gp_select"))}</select>
-                <input id="gp_input_${i}" value="${getSaved(r.Source, "gp_input")}" placeholder="custom" data-source="${r.Source}" data-field="gp_input"> %
+                <select id="gp_select___K___${index}" data-campaign="${campaign}" data-field="gp_select">
+                    ${makeOptions(gpOptions, gpSelect)}
+                </select>
+                <input id="gp_input___K___${index}" value="${gpInput}" placeholder="custom" data-campaign="${campaign}" data-field="gp_input"> %
             </td>
-            <td id="gp_${i}">৳0</td>
-            <td id="rev_${i}">৳0</td>
+            <td id="gp_amount___K___${index}">৳0</td>
+            <td id="revenue___K___${index}">৳0</td>
         `;
         body.appendChild(tr);
     });
 
-    const total = document.createElement("tr");
-    total.innerHTML = `
+    const totalTr = document.createElement("tr");
+    totalTr.innerHTML = `
         <td>Total</td>
-        <td id="total_orders">0</td>
-        <td id="total_qty">0</td>
-        <td id="total_value">৳0</td>
+        <td id="total_orders___K__">0</td>
+        <td id="total_qty___K__">0</td>
+        <td id="total_value___K__">৳0</td>
         <td>100.0%</td>
         <td></td>
         <td></td>
-        <td id="total_cost">৳0</td>
+        <td id="total_cost___K__">৳0</td>
         <td></td>
-        <td id="total_gp">৳0</td>
-        <td id="total_revenue">৳0</td>
+        <td id="total_gp___K__">৳0</td>
+        <td id="total_revenue___K__">৳0</td>
     `;
-    body.appendChild(total);
+    body.appendChild(totalTr);
 
-    document.querySelectorAll("#tbl-__K__ select, #tbl-__K__ input").forEach(el => {
+    document.querySelectorAll("#table___K__ select, #table___K__ input").forEach(el => {
         el.addEventListener("input", () => {
-            setSaved(el.dataset.source, el.dataset.field, el.value);
-            calculate();
+            setSaved(el.dataset.campaign, el.dataset.field, el.value);
+            calculateAll();
         });
         el.addEventListener("change", () => {
-            setSaved(el.dataset.source, el.dataset.field, el.value);
-            calculate();
+            setSaved(el.dataset.campaign, el.dataset.field, el.value);
+            calculateAll();
         });
     });
-    calculate();
+
+    calculateAll();
 }
-function calculate() {
-    let totalOrders = 0, totalQty = 0, totalValue = 0, totalCost = 0, totalGp = 0, totalRevenue = 0;
-    rows.forEach((r, i) => {
-        const budget = getValue(i, "budget");
-        const rate = getValue(i, "rate");
-        const gpPercent = getValue(i, "gp");
+
+function calculateAll() {
+    let totalOrders = 0;
+    let totalQty = 0;
+    let totalValue = 0;
+    let totalCost = 0;
+    let totalGp = 0;
+    let totalRevenue = 0;
+
+    rows.forEach((row, index) => {
+        const budget = selectedNumeric(index, "budget");
+        const rate = selectedNumeric(index, "rate");
+        const gpPercent = selectedNumeric(index, "gp");
+
         const cost = budget * rate;
-        const gpAmount = Number(r.Value || 0) * gpPercent / 100;
+        const gpAmount = Number(row.Value || 0) * gpPercent / 100;
         const revenue = gpAmount - cost;
 
-        totalOrders += Number(r.Orders || 0);
-        totalQty += Number(r.Qty || 0);
-        totalValue += Number(r.Value || 0);
+        totalOrders += Number(row.Orders || 0);
+        totalQty += Number(row.Qty || 0);
+        totalValue += Number(row.Value || 0);
         totalCost += cost;
         totalGp += gpAmount;
         totalRevenue += revenue;
 
-        document.getElementById(`cost_${i}`).innerText = fmtMoney(cost);
-        document.getElementById(`gp_${i}`).innerText = fmtMoney(gpAmount);
-        const revCell = document.getElementById(`rev_${i}`);
-        revCell.innerText = fmtMoney(revenue);
-        revCell.className = revenue < 0 ? "money-negative" : "money-positive";
+        document.getElementById(`cost___K___${index}`).innerText = formatMoney(cost);
+        document.getElementById(`gp_amount___K___${index}`).innerText = formatMoney(gpAmount);
+
+        const revenueCell = document.getElementById(`revenue___K___${index}`);
+        revenueCell.innerText = formatMoney(revenue);
+        revenueCell.className = revenue < 0 ? "money-negative" : "money-positive";
     });
-    document.getElementById("total_orders").innerText = fmtNum(totalOrders);
-    document.getElementById("total_qty").innerText = fmtNum(totalQty);
-    document.getElementById("total_value").innerText = fmtMoney(totalValue);
-    document.getElementById("total_cost").innerText = fmtMoney(totalCost);
-    document.getElementById("total_gp").innerText = fmtMoney(totalGp);
-    const totalRev = document.getElementById("total_revenue");
-    totalRev.innerText = fmtMoney(totalRevenue);
-    totalRev.className = totalRevenue < 0 ? "money-negative" : "money-positive";
+
+    document.getElementById("total_orders___K__").innerText = formatNumber(totalOrders);
+    document.getElementById("total_qty___K__").innerText = formatNumber(totalQty);
+    document.getElementById("total_value___K__").innerText = formatMoney(totalValue);
+    document.getElementById("total_cost___K__").innerText = formatMoney(totalCost);
+    document.getElementById("total_gp___K__").innerText = formatMoney(totalGp);
+
+    const totalRevenueCell = document.getElementById("total_revenue___K__");
+    totalRevenueCell.innerText = formatMoney(totalRevenue);
+    totalRevenueCell.className = totalRevenue < 0 ? "money-negative" : "money-positive";
 }
+
 function buildCopyText() {
-    const headers = ["Source", "Orders", "Qty", "Value", "%", "Ad Budget", "Rate", "Total Cost", "GP%", "GP", "Revenue"];
-    const lines = [headers.join("\t")];
-    let totalOrders = 0, totalQty = 0, totalValue = 0, totalCost = 0, totalGp = 0, totalRevenue = 0;
+    const headers = ["Campaign", "Orders", "Qty", "Value", "%", "Ad Budget", "Rate", "Total Cost", "GP%", "GP", "Revenue"];
+    const lines = [headers.join("\\t")];
 
-    rows.forEach((r, i) => {
-        const budget = getValue(i, "budget");
-        const rate = getValue(i, "rate");
-        const gpPercent = getValue(i, "gp");
+    let totalOrders = 0;
+    let totalQty = 0;
+    let totalValue = 0;
+    let totalCost = 0;
+    let totalGp = 0;
+    let totalRevenue = 0;
+
+    rows.forEach((row, index) => {
+        const budget = selectedNumeric(index, "budget");
+        const rate = selectedNumeric(index, "rate");
+        const gpPercent = selectedNumeric(index, "gp");
+
         const cost = budget * rate;
-        const gpAmount = Number(r.Value || 0) * gpPercent / 100;
+        const gpAmount = Number(row.Value || 0) * gpPercent / 100;
         const revenue = gpAmount - cost;
-        totalOrders += Number(r.Orders || 0);
-        totalQty += Number(r.Qty || 0);
-        totalValue += Number(r.Value || 0);
+
+        totalOrders += Number(row.Orders || 0);
+        totalQty += Number(row.Qty || 0);
+        totalValue += Number(row.Value || 0);
         totalCost += cost;
         totalGp += gpAmount;
         totalRevenue += revenue;
-        lines.push([r.Source, r.Orders, r.Qty, Math.round(r.Value), Number(r["%"] || 0).toFixed(1) + "%", budget, rate, Math.round(cost), gpPercent + "%", Math.round(gpAmount), Math.round(revenue)].join("\t"));
+
+        lines.push([
+            row.Campaign,
+            row.Orders,
+            row.Qty,
+            Math.round(row.Value),
+            Number(row["%"]).toFixed(1) + "%",
+            budget,
+            rate,
+            Math.round(cost),
+            gpPercent + "%",
+            Math.round(gpAmount),
+            Math.round(revenue)
+        ].join("\\t"));
     });
-    lines.push(["Total", totalOrders, totalQty, Math.round(totalValue), "100.0%", "", "", Math.round(totalCost), "", Math.round(totalGp), Math.round(totalRevenue)].join("\t"));
-    return lines.join("\n");
+
+    lines.push([
+        "Total",
+        totalOrders,
+        totalQty,
+        Math.round(totalValue),
+        "100.0%",
+        "",
+        "",
+        Math.round(totalCost),
+        "",
+        Math.round(totalGp),
+        Math.round(totalRevenue)
+    ].join("\\t"));
+
+    return lines.join("\\n");
 }
-document.getElementById("copy-__K__").onclick = async function() {
+
+document.getElementById("copy___K__").onclick = async function() {
     const btn = this;
     try {
         await navigator.clipboard.writeText(buildCopyText());
@@ -1056,10 +1155,6 @@ try:
     # ৩. প্রোডাক্ট: chart Top 10, table full with Sales Price
     render_product_report(p_df_f)
 
-    # Source-wise Order Report: chart + interactive GP calculator table
-    render_source_order_report(p_df_f)
-
-
     # অন্যান্য কাস্টমার রিপোর্ট: chart Top 10, table full
     render_report_dynamic(
         "Class-wise Distribution",
@@ -1101,6 +1196,9 @@ try:
         chart_top_10=True,
         table_limit_15=False
     )
+
+    # Campaign-wise Order Report: placed at the very end
+    render_campaign_order_report(p_df_f)
 
 except Exception as e:
     st.error(f"Error: {e}")
