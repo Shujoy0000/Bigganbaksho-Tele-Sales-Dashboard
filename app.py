@@ -295,6 +295,11 @@ def process_table_data(df, label_col, val_col, total_val, is_currency=False, lim
     if label_col in numeric_cols:
         numeric_cols.remove(label_col)
 
+    # % column আগে থেকেই থাকলে formatting loop-এ string percentage convert error হয়।
+    # তাই % column numeric formatting list থেকে বাদ রাখা হলো।
+    if '%' in numeric_cols:
+        numeric_cols.remove('%')
+
     if limit_15 and len(df) > 15:
         top_df = df.head(14).copy()
         others_dict = {label_col: 'Others'}
