@@ -403,13 +403,21 @@ def render_product_report(df_in):
             orientation='h',
             color='Product',
             color_discrete_sequence=px.colors.qualitative.Vivid,
-            text_auto=True
+            text_auto=True,
+            custom_data=['Sales_Price', '%']
         )
 
         fig.update_traces(
             textangle=0,
             textposition='outside',
-            texttemplate='%{x:,}'
+            texttemplate='%{x:,}',
+            hovertemplate=(
+                '<b>%{y}</b><br>'
+                'Value=%{x:,}<br>'
+                'Sales Price=৳%{customdata[0]:,.0f}<br>'
+                '%=%{customdata[1]:.1f}%'
+                '<extra></extra>'
+            )
         )
 
         dynamic_height = len(plot_data) * 45 + 50
@@ -448,6 +456,395 @@ def render_product_report(df_in):
             product_table[['Product', 'Value', 'Sales Price', '%']],
             "product_sales_table"
         )
+
+
+# Source-wise Order Report with interactive Budget, Rate and GP calculator
+# Existing chart colors, bar sizes and earlier reports are not changed.
+def render_source_order_report(df_in):
+    st.markdown("### Source-wise Order Report")
+
+    if df_in.empty or "Source" not in df_in.columns:
+        st.info("No source-wise order data found.")
+        return
+
+    work = df_in.copy()
+    work["Source"] = work["Source"].astype(str).str.strip()
+    work = work[
+        (work["Source"] != "") &
+        (work["Source"] != "nan") &
+        (work["Source"] != "0")
+    ]
+
+    if work.empty:
+        st.info("No valid source data found.")
+        return
+
+    source_stats = work.groupby("Source").agg(
+        Orders=("Revenue", "count"),
+        Qty=("Total Qty", "sum"),
+        Value=("Revenue", "sum")
+    ).reset_index()
+
+    source_stats["Orders"] = pd.to_numeric(source_stats["Orders"], errors="coerce").fillna(0).astype(int)
+    source_stats["Qty"] = pd.to_numeric(source_stats["Qty"], errors="coerce").fillna(0).astype(int)
+    source_stats["Value"] = pd.to_numeric(source_stats["Value"], errors="coerce").fillna(0)
+
+    total_value = float(source_stats["Value"].sum())
+    source_stats["%"] = source_stats["Value"] / (total_value if total_value > 0 else 1) * 100
+    source_stats = source_stats.sort_values("Orders", ascending=False)
+
+    # Same style chart as previous reports; only hover now also shows %.
+    plot_data = source_stats.head(10).copy()
+
+    fig_so = px.bar(
+        plot_data,
+        x="Orders",
+        y="Source",
+        orientation="h",
+        color="Source",
+        color_discrete_sequence=px.colors.qualitative.Vivid,
+        text_auto=True,
+        custom_data=["Qty", "Value", "%"]
+    )
+
+    fig_so.update_traces(
+        textangle=0,
+        textposition="outside",
+        texttemplate="%{x:,}",
+        hovertemplate=(
+            "<b>%{y}</b><br>"
+            "Orders=%{x:,}<br>"
+            "Qty=%{customdata[0]:,}<br>"
+            "Value=৳%{customdata[1]:,.0f}<br>"
+            "%=%{customdata[2]:.1f}%"
+            "<extra></extra>"
+        )
+    )
+
+    dynamic_height = len(plot_data) * 45 + 50
+    fig_so.update_layout(
+        height=dynamic_height,
+        margin=dict(t=20, b=20, l=10, r=80),
+        yaxis={
+            "type": "category",
+            "categoryorder": "array",
+            "categoryarray": plot_data["Source"].tolist()
+        },
+        xaxis=dict(showticklabels=False, title=""),
+        showlegend=False
+    )
+
+    st.plotly_chart(fig_so, use_container_width=True)
+
+    table_rows = source_stats[["Source", "Orders", "Qty", "Value", "%"]].copy()
+    table_rows["Value"] = table_rows["Value"].round().astype(int)
+    table_rows["%"] = table_rows["%"].round(1)
+
+    rows_json = json.dumps(table_rows.to_dict(orient="records"), ensure_ascii=False)
+    budget_options_json = json.dumps([""] + [f"${i}" for i in range(5, 55, 5)], ensure_ascii=False)
+    rate_options_json = json.dumps([""] + [f"৳{i}" for i in range(100, 201)], ensure_ascii=False)
+    gp_options_json = json.dumps([""] + [f"{i}%" for i in range(10, 101, 5)], ensure_ascii=False)
+
+    table_key = clean_key("source_order_report")
+    table_height = min(680, max(280, 42 * (len(table_rows) + 2)))
+
+    html = """
+<style>
+    .wrap-__K__ {
+        max-height: __HEIGHT__px;
+        overflow: auto;
+        border: 1px solid #E0E0E0;
+        border-radius: 8px;
+        background: white;
+        margin-bottom: 8px;
+    }
+    .wrap-__K__ table {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: 'Segoe UI', sans-serif;
+        font-size: 14px;
+        color: #111827;
+    }
+    .wrap-__K__ thead th {
+        font-weight: 900 !important;
+        color: #000000 !important;
+        background: #F8F9FB;
+        border: 1px solid #E0E0E0;
+        padding: 9px 10px;
+        text-align: left;
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        white-space: nowrap;
+    }
+    .wrap-__K__ tbody td {
+        border: 1px solid #E8E8E8;
+        padding: 7px 8px;
+        text-align: left;
+        white-space: nowrap;
+    }
+    .wrap-__K__ tbody tr:last-child td {
+        font-weight: 900 !important;
+        color: #000000 !important;
+        background: #FCFCFC;
+    }
+    .wrap-__K__ select,
+    .wrap-__K__ input {
+        border: 1px solid #D1D5DB;
+        border-radius: 6px;
+        padding: 5px 6px;
+        font-size: 13px;
+        font-family: 'Segoe UI', sans-serif;
+        background: #fff;
+    }
+    .wrap-__K__ input {
+        width: 72px;
+    }
+    .wrap-__K__ .invalid-input {
+        border: 2px solid #EF4444 !important;
+        background: #FFF1F2 !important;
+    }
+    .money-positive {
+        color: #047857;
+        font-weight: 800;
+    }
+    .money-negative {
+        color: #DC2626;
+        font-weight: 800;
+    }
+    .copy-btn-__K__ {
+        background: #FF6600;
+        color: white;
+        border: none;
+        border-radius: 7px;
+        padding: 8px 14px;
+        font-weight: 700;
+        cursor: pointer;
+        font-size: 14px;
+        margin-top: 4px;
+    }
+    .note-__K__ {
+        font-size: 13px;
+        color: #666;
+        margin: 0 0 7px 0;
+    }
+</style>
+
+<div class="note-__K__">
+    Budget, Rate, GP% dropdown থেকে select করা যাবে। পাশে blank box-এ English number দিলে সেটাই count হবে। বাংলা সংখ্যা দিলে invalid দেখাবে এবং count হবে না।
+</div>
+
+<div class="wrap-__K__">
+    <table id="tbl-__K__">
+        <thead>
+            <tr>
+                <th>Source</th>
+                <th>Orders</th>
+                <th>Qty</th>
+                <th>Value</th>
+                <th>%</th>
+                <th>Ad Budget</th>
+                <th>Rate</th>
+                <th>Total Cost</th>
+                <th>GP%</th>
+                <th>GP</th>
+                <th>Revenue</th>
+            </tr>
+        </thead>
+        <tbody id="body-__K__"></tbody>
+    </table>
+</div>
+
+<button class="copy-btn-__K__" id="copy-__K__">📋 Copy full table</button>
+
+<script>
+const rows = __ROWS__;
+const budgetOptions = __BUDGET_OPTIONS__;
+const rateOptions = __RATE_OPTIONS__;
+const gpOptions = __GP_OPTIONS__;
+const prefix = "bb_source_order___K___";
+
+function fmtMoney(v) {
+    const n = Number(v || 0);
+    const sign = n < 0 ? "-" : "";
+    return sign + "৳" + Math.abs(Math.round(n)).toLocaleString("en-US");
+}
+function fmtNum(v) { return Number(v || 0).toLocaleString("en-US"); }
+function fmtPct(v) { return Number(v || 0).toFixed(1) + "%"; }
+function sourceKey(s) { return String(s).replace(/[^a-zA-Z0-9]/g, "_"); }
+function getSaved(source, field) { return localStorage.getItem(prefix + sourceKey(source) + "_" + field) || ""; }
+function setSaved(source, field, value) { localStorage.setItem(prefix + sourceKey(source) + "_" + field, value || ""); }
+function hasBanglaDigit(text) { return /[০-৯]/.test(String(text || "")); }
+function parseEnglishNumber(text) {
+    const value = String(text || "").trim();
+    if (value === "") return 0;
+    if (hasBanglaDigit(value)) return NaN;
+    const cleaned = value.replace(/[$৳,%\s,]/g, "");
+    if (cleaned === "") return 0;
+    if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return NaN;
+    return Number(cleaned);
+}
+function optionsHtml(options, selected) {
+    return options.map(opt => `<option value="${opt}" ${opt === selected ? "selected" : ""}>${opt}</option>`).join("");
+}
+function getValue(i, field) {
+    const sel = document.getElementById(`${field}_select_${i}`);
+    const inp = document.getElementById(`${field}_input_${i}`);
+    const inputValue = inp ? inp.value : "";
+    const selectValue = sel ? sel.value : "";
+
+    if (inputValue.trim() !== "") {
+        const n = parseEnglishNumber(inputValue);
+        if (Number.isNaN(n)) {
+            inp.classList.add("invalid-input");
+            return 0;
+        }
+        inp.classList.remove("invalid-input");
+        return n;
+    }
+    if (inp) inp.classList.remove("invalid-input");
+    const n = parseEnglishNumber(selectValue);
+    return Number.isNaN(n) ? 0 : n;
+}
+function renderRows() {
+    const body = document.getElementById("body-__K__");
+    body.innerHTML = "";
+    rows.forEach((r, i) => {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+            <td>${r.Source}</td>
+            <td>${fmtNum(r.Orders)}</td>
+            <td>${fmtNum(r.Qty)}</td>
+            <td>${fmtMoney(r.Value)}</td>
+            <td>${fmtPct(r["%"] )}</td>
+            <td>
+                <select id="budget_select_${i}" data-source="${r.Source}" data-field="budget_select">${optionsHtml(budgetOptions, getSaved(r.Source, "budget_select"))}</select>
+                $ <input id="budget_input_${i}" value="${getSaved(r.Source, "budget_input")}" placeholder="custom" data-source="${r.Source}" data-field="budget_input">
+            </td>
+            <td>
+                <select id="rate_select_${i}" data-source="${r.Source}" data-field="rate_select">${optionsHtml(rateOptions, getSaved(r.Source, "rate_select"))}</select>
+                ৳ <input id="rate_input_${i}" value="${getSaved(r.Source, "rate_input")}" placeholder="custom" data-source="${r.Source}" data-field="rate_input">
+            </td>
+            <td id="cost_${i}">৳0</td>
+            <td>
+                <select id="gp_select_${i}" data-source="${r.Source}" data-field="gp_select">${optionsHtml(gpOptions, getSaved(r.Source, "gp_select"))}</select>
+                <input id="gp_input_${i}" value="${getSaved(r.Source, "gp_input")}" placeholder="custom" data-source="${r.Source}" data-field="gp_input"> %
+            </td>
+            <td id="gp_${i}">৳0</td>
+            <td id="rev_${i}">৳0</td>
+        `;
+        body.appendChild(tr);
+    });
+
+    const total = document.createElement("tr");
+    total.innerHTML = `
+        <td>Total</td>
+        <td id="total_orders">0</td>
+        <td id="total_qty">0</td>
+        <td id="total_value">৳0</td>
+        <td>100.0%</td>
+        <td></td>
+        <td></td>
+        <td id="total_cost">৳0</td>
+        <td></td>
+        <td id="total_gp">৳0</td>
+        <td id="total_revenue">৳0</td>
+    `;
+    body.appendChild(total);
+
+    document.querySelectorAll("#tbl-__K__ select, #tbl-__K__ input").forEach(el => {
+        el.addEventListener("input", () => {
+            setSaved(el.dataset.source, el.dataset.field, el.value);
+            calculate();
+        });
+        el.addEventListener("change", () => {
+            setSaved(el.dataset.source, el.dataset.field, el.value);
+            calculate();
+        });
+    });
+    calculate();
+}
+function calculate() {
+    let totalOrders = 0, totalQty = 0, totalValue = 0, totalCost = 0, totalGp = 0, totalRevenue = 0;
+    rows.forEach((r, i) => {
+        const budget = getValue(i, "budget");
+        const rate = getValue(i, "rate");
+        const gpPercent = getValue(i, "gp");
+        const cost = budget * rate;
+        const gpAmount = Number(r.Value || 0) * gpPercent / 100;
+        const revenue = gpAmount - cost;
+
+        totalOrders += Number(r.Orders || 0);
+        totalQty += Number(r.Qty || 0);
+        totalValue += Number(r.Value || 0);
+        totalCost += cost;
+        totalGp += gpAmount;
+        totalRevenue += revenue;
+
+        document.getElementById(`cost_${i}`).innerText = fmtMoney(cost);
+        document.getElementById(`gp_${i}`).innerText = fmtMoney(gpAmount);
+        const revCell = document.getElementById(`rev_${i}`);
+        revCell.innerText = fmtMoney(revenue);
+        revCell.className = revenue < 0 ? "money-negative" : "money-positive";
+    });
+    document.getElementById("total_orders").innerText = fmtNum(totalOrders);
+    document.getElementById("total_qty").innerText = fmtNum(totalQty);
+    document.getElementById("total_value").innerText = fmtMoney(totalValue);
+    document.getElementById("total_cost").innerText = fmtMoney(totalCost);
+    document.getElementById("total_gp").innerText = fmtMoney(totalGp);
+    const totalRev = document.getElementById("total_revenue");
+    totalRev.innerText = fmtMoney(totalRevenue);
+    totalRev.className = totalRevenue < 0 ? "money-negative" : "money-positive";
+}
+function buildCopyText() {
+    const headers = ["Source", "Orders", "Qty", "Value", "%", "Ad Budget", "Rate", "Total Cost", "GP%", "GP", "Revenue"];
+    const lines = [headers.join("\t")];
+    let totalOrders = 0, totalQty = 0, totalValue = 0, totalCost = 0, totalGp = 0, totalRevenue = 0;
+
+    rows.forEach((r, i) => {
+        const budget = getValue(i, "budget");
+        const rate = getValue(i, "rate");
+        const gpPercent = getValue(i, "gp");
+        const cost = budget * rate;
+        const gpAmount = Number(r.Value || 0) * gpPercent / 100;
+        const revenue = gpAmount - cost;
+        totalOrders += Number(r.Orders || 0);
+        totalQty += Number(r.Qty || 0);
+        totalValue += Number(r.Value || 0);
+        totalCost += cost;
+        totalGp += gpAmount;
+        totalRevenue += revenue;
+        lines.push([r.Source, r.Orders, r.Qty, Math.round(r.Value), Number(r["%"] || 0).toFixed(1) + "%", budget, rate, Math.round(cost), gpPercent + "%", Math.round(gpAmount), Math.round(revenue)].join("\t"));
+    });
+    lines.push(["Total", totalOrders, totalQty, Math.round(totalValue), "100.0%", "", "", Math.round(totalCost), "", Math.round(totalGp), Math.round(totalRevenue)].join("\t"));
+    return lines.join("\n");
+}
+document.getElementById("copy-__K__").onclick = async function() {
+    const btn = this;
+    try {
+        await navigator.clipboard.writeText(buildCopyText());
+        btn.innerText = "✅ Copied!";
+        setTimeout(() => btn.innerText = "📋 Copy full table", 1300);
+    } catch (err) {
+        btn.innerText = "Copy failed";
+        setTimeout(() => btn.innerText = "📋 Copy full table", 1300);
+    }
+};
+renderRows();
+</script>
+"""
+
+    html = (
+        html
+        .replace("__K__", table_key)
+        .replace("__HEIGHT__", str(table_height))
+        .replace("__ROWS__", rows_json)
+        .replace("__BUDGET_OPTIONS__", budget_options_json)
+        .replace("__RATE_OPTIONS__", rate_options_json)
+        .replace("__GP_OPTIONS__", gp_options_json)
+    )
+
+    components.html(html, height=table_height + 95)
 
 
 try:
@@ -507,6 +904,8 @@ try:
         Qty=('Total Qty', 'sum')
     ).reset_index()
 
+    agent_data['%'] = agent_data['Revenue'] / (revenue if revenue > 0 else 1) * 100
+
     agent_data = agent_data.sort_values('Revenue', ascending=False)
 
     fig_a = px.bar(
@@ -516,14 +915,23 @@ try:
         orientation='h',
         color='Order Collector',
         color_discrete_sequence=px.colors.qualitative.Vivid,
-        text_auto=True
+        text_auto=True,
+        custom_data=['Orders', 'Qty', '%']
     )
 
     fig_a.update_traces(
         textfont=dict(size=14, color='black'),
         textangle=0,
         textposition='outside',
-        texttemplate='৳%{x:,}'
+        texttemplate='৳%{x:,}',
+        hovertemplate=(
+            '<b>%{y}</b><br>'
+            'Revenue=৳%{x:,.0f}<br>'
+            'Orders=%{customdata[0]:,}<br>'
+            'Qty=%{customdata[1]:,}<br>'
+            '%=%{customdata[2]:.1f}%'
+            '<extra></extra>'
+        )
     )
 
     agent_fig_height = len(agent_data) * 45 + 70
@@ -584,6 +992,8 @@ try:
             Value=(val_col, 'sum' if group_col == 'Product' else 'count' if not is_currency else 'sum')
         ).reset_index()
 
+        stats['%'] = stats['Value'] / (grand_total if grand_total > 0 else 1) * 100
+
         stats = stats.sort_values('Value', ascending=False)
         cat_array = stats[group_col].tolist()
 
@@ -599,13 +1009,20 @@ try:
                 orientation='h',
                 color=group_col,
                 color_discrete_sequence=px.colors.qualitative.Vivid,
-                text_auto=True
+                text_auto=True,
+                custom_data=['%']
             )
 
             fig.update_traces(
                 textangle=0,
                 textposition='outside',
-                texttemplate='৳%{x:,}' if is_currency else '%{x:,}'
+                texttemplate='৳%{x:,}' if is_currency else '%{x:,}',
+                hovertemplate=(
+                    '<b>%{y}</b><br>'
+                    + ('Revenue=৳%{x:,.0f}<br>' if is_currency else 'Value=%{x:,}<br>')
+                    + '%=%{customdata[0]:.1f}%'
+                    + '<extra></extra>'
+                )
             )
 
             dynamic_height = len(plot_data) * 45 + 50
@@ -633,6 +1050,10 @@ try:
 
     # ৩. প্রোডাক্ট: chart Top 10, table full with Sales Price
     render_product_report(p_df_f)
+
+    # Source-wise Order Report: chart + interactive GP calculator table
+    render_source_order_report(p_df_f)
+
 
     # অন্যান্য কাস্টমার রিপোর্ট: chart Top 10, table full
     render_report_dynamic(
