@@ -15,6 +15,21 @@ if not os.path.exists(logo_path):
 
 st.set_page_config(page_title="Tele Sales Analytics", layout="wide", page_icon="📊")
 
+# ডাটা সোর্স: Google Sheet-এর ২টা ট্যাব
+# Published sheet base link (একই ফাইল, শুধু gid আলাদা)
+SHEET_BASE_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTDhr-rwKe88LKKludd74G766j1l4vbvoaHi1YwwkefcfjCCgDGkZL6Ty9ngNv3gVvd5ezElgXghOs3/pub"
+
+# Bigganbaksho Order ট্যাব = আগের gid
+# Course Order ট্যাবের gid নিচে বসাতে হবে (Course Order ট্যাব খুললে URL-এর শেষে #gid=XXXXX থাকে)
+SHEET_SOURCES = {
+    "Bigganbaksho": "81417",
+    "Course": "PASTE_COURSE_GID_HERE",
+}
+DEFAULT_SOURCE = "Bigganbaksho"
+
+if "data_source" not in st.session_state:
+    st.session_state["data_source"] = DEFAULT_SOURCE
+
 # ২. কাস্টম CSS
 st.markdown("""
     <style>
@@ -228,12 +243,19 @@ def show_copyable_table(df_display, key_name):
 
 # ৩. ডাটা লোডিং
 @st.cache_data(ttl=300)
-def load_data():
-    url = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTDhr-rwKe88LKKludd74G766j1l4vbvoaHi1YwwkefcfjCCgDGkZL6Ty9ngNv3gVvd5ezElgXghOs3/pub?gid=81417&single=true&output=csv"
+def load_data(gid):
+    url = f"{SHEET_BASE_URL}?gid={gid}&single=true&output=csv"
     df = pd.read_csv(url)
 
     # কলাম clean
     df.columns = df.columns.astype(str).str.strip()
+
+    if 'Order Date' not in df.columns:
+        raise ValueError("'Order Date' column not found in this sheet tab.")
+
+    # Order Collector না থাকলে Agent report ভাঙবে না
+    if 'Order Collector' not in df.columns:
+        df['Order Collector'] = "Unknown"
 
     df['Order Date'] = pd.to_datetime(df['Order Date'], dayfirst=True, errors='coerce')
     df = df.dropna(subset=['Order Date'])
@@ -465,7 +487,7 @@ def render_product_report(df_in):
 
 # Source-wise Order Report with interactive Budget, Rate and GP calculator
 # Existing chart colors, bar sizes and earlier reports are not changed.
-def render_campaign_order_report(df_in):
+def render_campaign_order_report(df_in, source_name="Bigganbaksho"):
     st.markdown("### Campaign-wise Order Report")
 
     if df_in.empty:
@@ -557,7 +579,12 @@ def render_campaign_order_report(df_in):
     rate_options_json = json.dumps([""] + [f"৳{i}" for i in range(100, 201)], ensure_ascii=False)
     gp_options_json = json.dumps([""] + [f"{i}%" for i in range(10, 101, 5)], ensure_ascii=False)
 
-    table_key = clean_key("campaign_order_report")
+    # Bigganbaksho-র key আগের মতোই রাখা হলো, যাতে আগে save করা Budget/Rate/GP হারিয়ে না যায়।
+    # Course-এর জন্য আলাদা key, যাতে দুই ট্যাবের input মিশে না যায়।
+    if source_name == "Bigganbaksho":
+        table_key = clean_key("campaign_order_report")
+    else:
+        table_key = clean_key(f"campaign_order_report_{source_name}")
     table_height = min(680, max(280, 42 * (len(table_rows) + 2)))
 
     html = """
@@ -952,8 +979,6 @@ renderRows();
 
 
 try:
-    df = load_data()
-
     # --- হেডার ---
     if os.path.exists(logo_path):
         st.image(logo_path, width=120)
@@ -969,7 +994,29 @@ try:
     start_date = st.sidebar.date_input("Start Date", today - datetime.timedelta(days=30))
     end_date = st.sidebar.date_input("End Date", today)
 
-    f_df = df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
+    # --- ডাটা সোর্স বাটন (Bigganbaksho / Course) ---
+    st.sidebar.markdown("<br>", unsafe_allow_html=True)
+    for source_name in SHEET_SOURCES:
+        is_active = st.session_state["data_source"] == source_name
+        if st.sidebar.button(
+            source_name,
+            key=f"source_btn_{source_name}",
+            type="primary" if is_active else "secondary",
+            use_container_width=True
+        ):
+            st.session_state["data_source"] = source_name
+            st.rerun()
+
+    active_source = st.session_state["data_source"]
+    active_gid = SHEET_SOURCES[active_source]
+
+    if not str(active_gid).isdigit():
+        st.warning(f"{active_source} ট্যাবের gid এখনো বসানো হয়নি। কোডের উপরে SHEET_SOURCES-এ gid দিন।")
+        st.stop()
+
+    df = load_data(active_gid)
+
+    f_df =df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
 
     # --- ১. সামারি ---
     total_sales = int(f_df['Total Sales'].sum())
@@ -1198,7 +1245,7 @@ try:
     )
 
     # Campaign-wise Order Report: placed at the very end
-    render_campaign_order_report(p_df_f)
+    render_campaign_order_report(p_df_f, active_source)
 
 except Exception as e:
     st.error(f"Error: {e}")
