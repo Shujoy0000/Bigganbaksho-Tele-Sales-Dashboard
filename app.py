@@ -353,7 +353,8 @@ def process_table_data(df, label_col, val_col, total_val, is_currency=False, lim
 
 
 # Product table-এর জন্য Sales Price সহ আলাদা data তৈরি
-def build_product_long_data(df_in):
+def build_product_long_data(df_in, keep_cols=None):
+    keep_cols = [c for c in (keep_cols or []) if c in df_in.columns]
     all_items = []
 
     for i in range(1, 16):
@@ -362,7 +363,7 @@ def build_product_long_data(df_in):
         qty_col = f'Product QTY-{i}'
 
         if name_col in df_in.columns and qty_col in df_in.columns and price_col in df_in.columns:
-            temp = df_in[[name_col, price_col, qty_col, 'Unit Discount']].copy()
+            temp = df_in[[name_col, price_col, qty_col, 'Unit Discount'] + keep_cols].copy()
             temp = temp.rename(columns={
                 name_col: 'Product',
                 price_col: 'Unit Price',
@@ -384,12 +385,12 @@ def build_product_long_data(df_in):
             # Sales Price = (Product Price - Discount per product) * Product QTY
             temp['Sales Price'] = (temp['Unit Price'] - temp['Unit Discount']).clip(lower=0) * temp['Qty']
 
-            all_items.append(temp[['Product', 'Qty', 'Sales Price']])
+            all_items.append(temp[keep_cols + ['Product', 'Qty', 'Sales Price']])
 
     if all_items:
         return pd.concat(all_items, ignore_index=True)
 
-    return pd.DataFrame(columns=['Product', 'Qty', 'Sales Price'])
+    return pd.DataFrame(columns=keep_cols + ['Product', 'Qty', 'Sales Price'])
 
 
 def render_product_report(df_in):
@@ -978,6 +979,204 @@ renderRows();
     components.html(html, height=table_height + 95)
 
 
+# Campaign + Campaign Name রিপোর্ট
+# সারসংক্ষেপ টেবিল (Orders, Qty, Total Sales, Discount, Revenue, AOV, Top Products)
+# এবং একটা Campaign Name বেছে নিলে তার প্রোডাক্ট-ভিত্তিক বিস্তারিত।
+NO_NAME_LABEL = "(No Campaign Name)"
+
+
+def _clean_text_col(series, blank_label):
+    s = series.fillna("").astype(str).str.strip()
+    s = s.where(~s.isin(["", "nan", "None", "0"]), blank_label)
+    return s
+
+
+def _short_label(text, limit=45):
+    text = str(text)
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def render_campaign_name_report(df_in):
+    st.markdown('<div class="section-header">Campaign &amp; Campaign Name Report</div>', unsafe_allow_html=True)
+
+    if df_in.empty:
+        st.info("No data found.")
+        return
+
+    if "Campaign" not in df_in.columns:
+        st.info("Campaign column not found.")
+        return
+
+    work = df_in.copy()
+    work["Campaign"] = _clean_text_col(work["Campaign"], "")
+    work = work[work["Campaign"] != ""]
+
+    if "Campaign Name" in work.columns:
+        work["Campaign Name"] = _clean_text_col(work["Campaign Name"], NO_NAME_LABEL)
+    else:
+        work["Campaign Name"] = NO_NAME_LABEL
+
+    if work.empty:
+        st.info("No valid campaign data found.")
+        return
+
+    # --- Campaign ফিল্টার ---
+    campaign_list = sorted(work["Campaign"].unique().tolist())
+    sel_campaign = st.selectbox(
+        "Filter by Campaign:",
+        ["All Campaigns"] + campaign_list,
+        key="campaign_name_report_filter"
+    )
+    if sel_campaign != "All Campaigns":
+        work = work[work["Campaign"] == sel_campaign]
+
+    group_cols = ["Campaign", "Campaign Name"]
+
+    stats = work.groupby(group_cols).agg(
+        Orders=("Revenue", "count"),
+        Qty=("Total Qty", "sum"),
+        Total_Sales=("Total Sales", "sum"),
+        Discount=("Discount", "sum"),
+        Revenue=("Revenue", "sum")
+    ).reset_index()
+
+    total_revenue = float(stats["Revenue"].sum())
+    stats["AOV"] = (stats["Revenue"] / stats["Orders"].where(stats["Orders"] > 0)).fillna(0)
+    stats["%"] = stats["Revenue"] / (total_revenue if total_revenue > 0 else 1) * 100
+    stats = stats.sort_values("Revenue", ascending=False)
+
+    # প্রতিটা Campaign Name-এর Top 3 প্রোডাক্ট
+    product_long = build_product_long_data(work, keep_cols=group_cols)
+    if not product_long.empty:
+        prod_grp = product_long.groupby(group_cols + ["Product"])["Qty"].sum().reset_index()
+        prod_grp = prod_grp.sort_values("Qty", ascending=False)
+        top_products = prod_grp.groupby(group_cols).apply(
+            lambda g: ", ".join(f"{p} ({int(q)})" for p, q in zip(g["Product"].head(3), g["Qty"].head(3)))
+        ).rename("Top Products").reset_index()
+        stats = stats.merge(top_products, on=group_cols, how="left")
+    else:
+        stats["Top Products"] = ""
+    stats["Top Products"] = stats["Top Products"].fillna("")
+
+    # --- চার্ট: Revenue অনুযায়ী Top 10 Campaign Name ---
+    plot_data = stats.head(10).copy()
+    plot_data["Label"] = [
+        _short_label(f"{n} | {c}" if n == NO_NAME_LABEL else n)
+        for c, n in zip(plot_data["Campaign"], plot_data["Campaign Name"])
+    ]
+    # একই ছোট নাম দুইবার হলে chart-এ মিশে না যায়
+    plot_data["Label"] = [
+        lbl if list(plot_data["Label"]).count(lbl) == 1 else f"{lbl} #{i + 1}"
+        for i, lbl in enumerate(plot_data["Label"])
+    ]
+
+    fig = px.bar(
+        plot_data,
+        x="Revenue",
+        y="Label",
+        orientation="h",
+        color="Label",
+        color_discrete_sequence=px.colors.qualitative.Vivid,
+        text_auto=True,
+        custom_data=["Campaign", "Campaign Name", "Orders", "Qty", "%"]
+    )
+    fig.update_traces(
+        textangle=0,
+        textposition="outside",
+        texttemplate="৳%{x:,}",
+        hovertemplate=(
+            "<b>%{customdata[1]}</b><br>"
+            "Campaign=%{customdata[0]}<br>"
+            "Revenue=৳%{x:,.0f}<br>"
+            "Orders=%{customdata[2]:,}<br>"
+            "Qty=%{customdata[3]:,}<br>"
+            "%=%{customdata[4]:.1f}%"
+            "<extra></extra>"
+        )
+    )
+    fig.update_layout(
+        height=len(plot_data) * 45 + 50,
+        margin=dict(t=20, b=20, l=10, r=80),
+        yaxis={"type": "category", "categoryorder": "array", "categoryarray": plot_data["Label"].tolist(), "title": ""},
+        xaxis=dict(showticklabels=False, title=""),
+        showlegend=False
+    )
+    st.plotly_chart(fig, use_container_width=True)
+
+    # --- সারসংক্ষেপ টেবিল ---
+    tot_orders = int(stats["Orders"].sum())
+    tot_rev = int(round(total_revenue))
+    table = pd.DataFrame({
+        "Campaign": stats["Campaign"],
+        "Campaign Name": stats["Campaign Name"],
+        "Orders": stats["Orders"].map(lambda x: f"{int(x):,}"),
+        "Qty": stats["Qty"].map(lambda x: f"{int(x):,}"),
+        "Total Sales": stats["Total_Sales"].map(lambda x: f"৳{int(round(x)):,}"),
+        "Discount": stats["Discount"].map(lambda x: f"৳{int(round(x)):,}"),
+        "Revenue": stats["Revenue"].map(lambda x: f"৳{int(round(x)):,}"),
+        "AOV": stats["AOV"].map(lambda x: f"৳{int(round(x)):,}"),
+        "%": stats["%"].map("{:.1f}%".format),
+        "Top Products": stats["Top Products"],
+    })
+    total_row = pd.DataFrame([{
+        "Campaign": "Total",
+        "Campaign Name": "",
+        "Orders": f"{tot_orders:,}",
+        "Qty": f"{int(stats['Qty'].sum()):,}",
+        "Total Sales": f"৳{int(round(stats['Total_Sales'].sum())):,}",
+        "Discount": f"৳{int(round(stats['Discount'].sum())):,}",
+        "Revenue": f"৳{tot_rev:,}",
+        "AOV": f"৳{int(round(tot_rev / tot_orders)) if tot_orders else 0:,}",
+        "%": "100.0%",
+        "Top Products": "",
+    }])
+    table = pd.concat([table, total_row], ignore_index=True)
+    show_copyable_table(table, "campaign_name_summary_table")
+
+    # --- একটা Campaign Name-এর প্রোডাক্ট বিস্তারিত ---
+    st.markdown("### Campaign Name → Product Details")
+
+    option_labels = [f"{n}  [{c}]" for c, n in zip(stats["Campaign"], stats["Campaign Name"])]
+    option_keys = list(zip(stats["Campaign"], stats["Campaign Name"]))
+
+    sel_idx = st.selectbox(
+        "Select Campaign Name:",
+        range(len(option_labels)),
+        format_func=lambda i: option_labels[i],
+        key="campaign_name_detail_select"
+    )
+    sel_c, sel_n = option_keys[sel_idx]
+
+    detail_long = product_long[
+        (product_long["Campaign"] == sel_c) & (product_long["Campaign Name"] == sel_n)
+    ] if not product_long.empty else product_long
+
+    if detail_long.empty:
+        st.info("এই Campaign Name-এ কোনো প্রোডাক্ট ডাটা নেই।")
+        return
+
+    detail = detail_long.groupby("Product").agg(
+        Qty=("Qty", "sum"),
+        Sales_Price=("Sales Price", "sum")
+    ).reset_index().sort_values("Qty", ascending=False)
+
+    detail_total_sales = float(detail["Sales_Price"].sum())
+    detail_table = pd.DataFrame({
+        "Product": detail["Product"],
+        "Qty": detail["Qty"].map(lambda x: f"{int(x):,}"),
+        "Sales Price": detail["Sales_Price"].map(lambda x: f"৳{int(round(x)):,}"),
+        "%": (detail["Sales_Price"] / (detail_total_sales if detail_total_sales > 0 else 1) * 100).map("{:.1f}%".format),
+    })
+    detail_table = pd.concat([detail_table, pd.DataFrame([{
+        "Product": "Total",
+        "Qty": f"{int(detail['Qty'].sum()):,}",
+        "Sales Price": f"৳{int(round(detail_total_sales)):,}",
+        "%": "100.0%",
+    }])], ignore_index=True)
+
+    show_copyable_table(detail_table, "campaign_name_product_detail")
+
+
 try:
     # --- হেডার ---
     if os.path.exists(logo_path):
@@ -996,7 +1195,7 @@ try:
 
     # --- ডাটা সোর্স বাটন (Bigganbaksho / Course) ---
     st.sidebar.markdown("<br>", unsafe_allow_html=True)
-    for source_name in SHEET_SOURCES:
+    for source_name in list(SHEET_SOURCES) + ["Total"]:
         is_active = st.session_state["data_source"] == source_name
         if st.sidebar.button(
             source_name,
@@ -1008,13 +1207,18 @@ try:
             st.rerun()
 
     active_source = st.session_state["data_source"]
-    active_gid = SHEET_SOURCES[active_source]
 
-    if not str(active_gid).isdigit():
-        st.warning(f"{active_source} ট্যাবের gid এখনো বসানো হয়নি। কোডের উপরে SHEET_SOURCES-এ gid দিন।")
-        st.stop()
-
-    df = load_data(active_gid)
+    if active_source == "Total":
+        # Total = Bigganbaksho + Course দুই ট্যাবের ডাটা একসাথে
+        frames = []
+        for src_name, src_gid in SHEET_SOURCES.items():
+            src_df = load_data(src_gid).copy()
+            src_df['Source'] = src_name
+            frames.append(src_df)
+        df = pd.concat(frames, ignore_index=True)
+    else:
+        df = load_data(SHEET_SOURCES[active_source]).copy()
+        df['Source'] = active_source
 
     f_df =df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
 
@@ -1246,6 +1450,9 @@ try:
 
     # Campaign-wise Order Report: placed at the very end
     render_campaign_order_report(p_df_f, active_source)
+
+    # Campaign + Campaign Name রিপোর্ট: Campaign Order Report-এর নিচে
+    render_campaign_name_report(p_df_f)
 
 except Exception as e:
     st.error(f"Error: {e}")
