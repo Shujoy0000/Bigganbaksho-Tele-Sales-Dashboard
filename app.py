@@ -23,7 +23,7 @@ SHEET_BASE_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTDhr-rwKe88LK
 # Course Order ট্যাবের gid নিচে বসাতে হবে (Course Order ট্যাব খুললে URL-এর শেষে #gid=XXXXX থাকে)
 SHEET_SOURCES = {
     "Bigganbaksho": "81417",
-    "Course": "PASTE_COURSE_GID_HERE",
+    "Course": "1515044165",
 }
 DEFAULT_SOURCE = "Bigganbaksho"
 
