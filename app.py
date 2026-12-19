@@ -15,15 +15,16 @@ if not os.path.exists(logo_path):
 
 st.set_page_config(page_title="Tele Sales Analytics", layout="wide", page_icon="📊")
 
-# ডাটা সোর্স: Google Sheet-এর ২টা ট্যাব
-# Published sheet base link (একই ফাইল, শুধু gid আলাদা)
+# ডাটা সোর্স: প্রতিটা বাটনের জন্য আলাদা CSV লিংক
+# Bigganbaksho ও Course = পুরোনো published শীটের ২টা ট্যাব (একই ফাইল, gid আলাদা)
+# Rokomari Order = আলাদা শীট (Anyone with the link → Viewer থাকলেই CSV আসে)
 SHEET_BASE_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vTDhr-rwKe88LKKludd74G766j1l4vbvoaHi1YwwkefcfjCCgDGkZL6Ty9ngNv3gVvd5ezElgXghOs3/pub"
+ROKOMARI_SHEET_ID = "1l6-lKfKS252ugl55m8MnvMMKMyEXr8RiTq0_dIthJnA"
 
-# Bigganbaksho Order ট্যাব = আগের gid
-# Course Order ট্যাবের gid নিচে বসাতে হবে (Course Order ট্যাব খুললে URL-এর শেষে #gid=XXXXX থাকে)
 SHEET_SOURCES = {
-    "Bigganbaksho": "81417",
-    "Course": "1515044165",
+    "Bigganbaksho": f"{SHEET_BASE_URL}?gid=81417&single=true&output=csv",
+    "Course": f"{SHEET_BASE_URL}?gid=1515044165&single=true&output=csv",
+    "Rokomari Order": f"https://docs.google.com/spreadsheets/d/{ROKOMARI_SHEET_ID}/export?format=csv&gid=520492113",
 }
 DEFAULT_SOURCE = "Bigganbaksho"
 
@@ -243,8 +244,7 @@ def show_copyable_table(df_display, key_name):
 
 # ৩. ডাটা লোডিং
 @st.cache_data(ttl=300)
-def load_data(gid):
-    url = f"{SHEET_BASE_URL}?gid={gid}&single=true&output=csv"
+def load_data(url):
     df = pd.read_csv(url)
 
     # কলাম clean
@@ -1193,7 +1193,7 @@ try:
     start_date = st.sidebar.date_input("Start Date", today - datetime.timedelta(days=30))
     end_date = st.sidebar.date_input("End Date", today)
 
-    # --- ডাটা সোর্স বাটন (Bigganbaksho / Course) ---
+    # --- ডাটা সোর্স বাটন (Bigganbaksho / Course / Rokomari Order / Total) ---
     st.sidebar.markdown("<br>", unsafe_allow_html=True)
     for source_name in list(SHEET_SOURCES) + ["Total"]:
         is_active = st.session_state["data_source"] == source_name
@@ -1207,18 +1207,22 @@ try:
             st.rerun()
 
     active_source = st.session_state["data_source"]
+    if active_source not in SHEET_SOURCES and active_source != "Total":
+        active_source = DEFAULT_SOURCE
+        st.session_state["data_source"] = DEFAULT_SOURCE
 
+    # শীটে আগে থেকেই 'Source' কলাম আছে, তাই সেটা না বদলে আলাদা 'Data Source' কলাম
     if active_source == "Total":
-        # Total = Bigganbaksho + Course দুই ট্যাবের ডাটা একসাথে
+        # Total = Bigganbaksho + Course + Rokomari Order সব একসাথে
         frames = []
-        for src_name, src_gid in SHEET_SOURCES.items():
-            src_df = load_data(src_gid).copy()
-            src_df['Source'] = src_name
+        for src_name, src_url in SHEET_SOURCES.items():
+            src_df = load_data(src_url).copy()
+            src_df['Data Source'] = src_name
             frames.append(src_df)
         df = pd.concat(frames, ignore_index=True)
     else:
         df = load_data(SHEET_SOURCES[active_source]).copy()
-        df['Source'] = active_source
+        df['Data Source'] = active_source
 
     f_df =df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
 
