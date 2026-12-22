@@ -257,6 +257,12 @@ def load_data(url):
     if 'Order Collector' not in df.columns:
         df['Order Collector'] = "Unknown"
 
+    # নামের আগে-পরে ফাঁকা জায়গা থাকলে একই এজেন্ট দুইবার না আসে
+    df['Order Collector'] = df['Order Collector'].where(
+        df['Order Collector'].isna(),
+        df['Order Collector'].astype(str).str.strip()
+    )
+
     df['Order Date'] = pd.to_datetime(df['Order Date'], dayfirst=True, errors='coerce')
     df = df.dropna(subset=['Order Date'])
 
@@ -1224,7 +1230,27 @@ try:
         df = load_data(SHEET_SOURCES[active_source]).copy()
         df['Data Source'] = active_source
 
-    f_df =df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
+    f_df = df[(df['Order Date'].dt.date >= start_date) & (df['Order Date'].dt.date <= end_date)]
+
+    # --- এজেন্ট ফিল্টার (একাধিক এজেন্ট সিলেক্ট করা যাবে) ---
+    # কিছু সিলেক্ট না করলে সব এজেন্ট দেখাবে। পুরো ড্যাশবোর্ড এই ফিল্টার মেনে চলবে।
+    st.sidebar.markdown("---")
+    st.sidebar.header("👥 Select Agents")
+    agent_options = sorted(
+        df['Order Collector'].dropna().astype(str).loc[lambda s: s.str.strip() != ""].unique().tolist(),
+        key=str.lower
+    )
+    selected_agents = st.sidebar.multiselect(
+        "Agents",
+        agent_options,
+        placeholder="All Agents",
+        key=f"agent_filter_{clean_key(active_source)}"
+    )
+    if selected_agents:
+        f_df = f_df[f_df['Order Collector'].isin(selected_agents)]
+        st.sidebar.caption(f"{len(selected_agents)} জন এজেন্ট সিলেক্ট করা আছে")
+    else:
+        st.sidebar.caption("সব এজেন্ট দেখাচ্ছে")
 
     # --- ১. সামারি ---
     total_sales = int(f_df['Total Sales'].sum())
