@@ -1236,21 +1236,31 @@ try:
     # কিছু সিলেক্ট না করলে সব এজেন্ট দেখাবে। পুরো ড্যাশবোর্ড এই ফিল্টার মেনে চলবে।
     st.sidebar.markdown("---")
     st.sidebar.header("👥 Select Agents")
+    # শুধু সিলেক্ট করা তারিখের মধ্যে যাদের অর্ডার আছে, তারাই লিস্টে আসবে
+    # (যারা জব ছেড়ে গেছে, তাদের পুরোনো ডাটা থাকলেও এই সময়ে অর্ডার না থাকলে দেখাবে না)
     agent_options = sorted(
-        df['Order Collector'].dropna().astype(str).loc[lambda s: s.str.strip() != ""].unique().tolist(),
+        f_df['Order Collector'].dropna().astype(str).loc[lambda s: s.str.strip() != ""].unique().tolist(),
         key=str.lower
     )
+    agent_filter_key = f"agent_filter_{clean_key(active_source)}"
+
+    # তারিখ বদলালে আগে সিলেক্ট করা কেউ নতুন লিস্টে না থাকলে তাকে বাদ দেওয়া হয় (error এড়াতে)
+    if agent_filter_key in st.session_state:
+        st.session_state[agent_filter_key] = [
+            a for a in st.session_state[agent_filter_key] if a in agent_options
+        ]
+
     selected_agents = st.sidebar.multiselect(
         "Agents",
         agent_options,
         placeholder="All Agents",
-        key=f"agent_filter_{clean_key(active_source)}"
+        key=agent_filter_key
     )
     if selected_agents:
         f_df = f_df[f_df['Order Collector'].isin(selected_agents)]
-        st.sidebar.caption(f"{len(selected_agents)} জন এজেন্ট সিলেক্ট করা আছে")
+        st.sidebar.caption(f"এই সময়ে {len(agent_options)} জন এজেন্ট · {len(selected_agents)} জন সিলেক্ট করা আছে")
     else:
-        st.sidebar.caption("সব এজেন্ট দেখাচ্ছে")
+        st.sidebar.caption(f"এই সময়ে {len(agent_options)} জন এজেন্ট · সবাই দেখাচ্ছে")
 
     # --- ১. সামারি ---
     total_sales = int(f_df['Total Sales'].sum())
